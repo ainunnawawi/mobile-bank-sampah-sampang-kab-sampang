@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import '../../utils/app_colors.dart';
 import '../../services/api_service.dart';
@@ -15,6 +16,9 @@ class SetoranScreen extends StatefulWidget {
 }
 
 class _SetoranScreenState extends State<SetoranScreen> {
+  static const int _pageSize = 10;
+  int _visibleLimit = _pageSize;
+
   int _selectedFilter = 0; // 0: Semua, 1: Sampah, 2: Masuk
   late Future<List<SetoranModel>> _setoranFuture;
 
@@ -26,8 +30,56 @@ class _SetoranScreenState extends State<SetoranScreen> {
 
   void _refreshData() {
     setState(() {
+      _visibleLimit = _pageSize;
       _setoranFuture = ApiService.getRiwayatSetoran();
     });
+  }
+
+  String _normalizeStatusLabel(String rawStatus) {
+    final s = rawStatus.trim().toLowerCase();
+    if (s.isEmpty) return 'Disetujui';
+    if (s.contains('tolak') || s.contains('batal') || s.contains('reject')) {
+      return 'Ditolak';
+    }
+    if (s.contains('menunggu') || s.contains('pending') || s.contains('aju')) {
+      return 'Menunggu';
+    }
+    if (s.contains('setuju') || s.contains('selesai') || s.contains('approv') || s.contains('berhasil')) {
+      return 'Disetujui';
+    }
+    return rawStatus;
+  }
+
+  Widget _buildStatusBadge(String rawStatus) {
+    final label = _normalizeStatusLabel(rawStatus);
+    final lower = label.toLowerCase();
+
+    Color bgColor = Colors.orange.withValues(alpha: 0.16);
+    Color textColor = Colors.orange.shade900;
+
+    if (lower.contains('setuju') || lower.contains('selesai')) {
+      bgColor = const Color(0xFF4CAF50).withValues(alpha: 0.16);
+      textColor = const Color(0xFF2E7D32);
+    } else if (lower.contains('tolak') || lower.contains('batal')) {
+      bgColor = Colors.red.withValues(alpha: 0.16);
+      textColor = Colors.red.shade800;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: textColor,
+        ),
+      ),
+    );
   }
 
   @override
@@ -57,7 +109,7 @@ class _SetoranScreenState extends State<SetoranScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 48), // Balancing back button
+                  const SizedBox(width: 48),
                 ],
               ),
             ),
@@ -68,7 +120,7 @@ class _SetoranScreenState extends State<SetoranScreen> {
               child: Container(
                 padding: const EdgeInsets.all(4),
                 decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.05),
+                  color: Colors.black.withValues(alpha: 0.05),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(
@@ -107,20 +159,58 @@ class _SetoranScreenState extends State<SetoranScreen> {
                       );
                     }
 
+                    final int totalItems = listSetoran.length;
+                    final int itemCountToShow =
+                        totalItems < _visibleLimit ? totalItems : _visibleLimit;
+                    final bool hasMore = totalItems > itemCountToShow;
+
                     return ListView.builder(
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                      itemCount: listSetoran.length,
+                      itemCount: itemCountToShow + (hasMore ? 1 : 0),
                       itemBuilder: (context, index) {
+                        if (hasMore && index == itemCountToShow) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 4, bottom: 12),
+                            child: OutlinedButton(
+                              onPressed: () {
+                                setState(() {
+                                  _visibleLimit += _pageSize;
+                                });
+                              },
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: Colors.white.withValues(alpha: 0.9),
+                                side: const BorderSide(color: AppColors.primarySage),
+                                padding: const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: Text(
+                                'Tampilkan Lebih Banyak ($itemCountToShow dari $totalItems)',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textDark,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
                         final item = listSetoran[index];
+                        final infoSampah = (item.keterangan != null && item.keterangan!.trim().isNotEmpty)
+                            ? '${item.keterangan!.trim()} • ${item.berat} kg'
+                            : 'Setoran Sampah • ${item.berat} kg';
 
                         return GestureDetector(
-                          onTap: () {
-                            Navigator.push(
+                          onTap: () async {
+                            await Navigator.push(
                               context,
                               MaterialPageRoute(
                                 builder: (context) => DetailSetoranScreen(setoran: item),
                               ),
                             );
+                            if (mounted) _refreshData();
                           },
                           child: Container(
                             margin: const EdgeInsets.only(bottom: 12),
@@ -132,11 +222,17 @@ class _SetoranScreenState extends State<SetoranScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  item.tglSetoran,
-                                  style: const TextStyle(fontSize: 11, color: Colors.black45),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      item.tglSetoran,
+                                      style: const TextStyle(fontSize: 11, color: Colors.black45),
+                                    ),
+                                    _buildStatusBadge(item.status),
+                                  ],
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 6),
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
@@ -161,18 +257,9 @@ class _SetoranScreenState extends State<SetoranScreen> {
                                   ],
                                 ),
                                 const SizedBox(height: 4),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      'Botol Plastik - ${item.berat}kg',
-                                      style: const TextStyle(fontSize: 12, color: Colors.black87),
-                                    ),
-                                    Text(
-                                      item.status.isEmpty ? 'Selesai' : item.status,
-                                      style: const TextStyle(fontSize: 11, color: Colors.black54),
-                                    ),
-                                  ],
+                                Text(
+                                  infoSampah,
+                                  style: const TextStyle(fontSize: 12, color: Colors.black87),
                                 ),
                               ],
                             ),
@@ -190,12 +277,12 @@ class _SetoranScreenState extends State<SetoranScreen> {
 
       // 4. BOTTOM NAVIGATION BAR
       bottomNavigationBar: BottomNavigationBar(
-        currentIndex: 2, // Tab Setoran Aktif
+        currentIndex: 2,
         onTap: (index) {
-          if (index == 2) return; // Jika tab yang sama, jangan lakukan apa-apa
+          if (index == 2) return;
 
           if (index == 0) {
-            Navigator.pop(context); // Kembali ke Beranda
+            Navigator.pop(context);
           } else if (index == 1) {
             Navigator.pushReplacement(
               context,
@@ -247,7 +334,7 @@ class _SetoranScreenState extends State<SetoranScreen> {
           ),
         ],
       ),
-      );
+    );
   }
 
   Widget _buildFilterChip(String label, int index) {
@@ -257,6 +344,7 @@ class _SetoranScreenState extends State<SetoranScreen> {
         onTap: () {
           setState(() {
             _selectedFilter = index;
+            _visibleLimit = _pageSize;
           });
         },
         child: Container(

@@ -600,4 +600,106 @@ class ApiService {
       return [];
     }
   }
+
+  // GET MASTER JENIS SAMPAH (dengan fallback aman jika endpoint belum tersedia)
+  static Future<List<Map<String, dynamic>>> getJenisSampah() async {
+    const fallbackList = <Map<String, dynamic>>[
+      {'id': 1, 'nama': 'Plastik (Botol/Gelas)', 'harga_per_kg': 2000},
+      {'id': 2, 'nama': 'Kertas / Kardus', 'harga_per_kg': 1500},
+      {'id': 3, 'nama': 'Besi / Logam', 'harga_per_kg': 3500},
+      {'id': 4, 'nama': 'Kaca / Botol Kaca', 'harga_per_kg': 1000},
+      {'id': 5, 'nama': 'Elektronik / Lainnya', 'harga_per_kg': 2500},
+    ];
+
+    try {
+      final token = await getToken();
+      // Sesuaikan path jika di Laravel pakai /jenis-sampah atau /master/jenis-sampah
+      final response = await http.get(
+        Uri.parse('$baseUrl/jenis-sampah'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      );
+
+      if (response.statusCode == 200) {
+        final body = jsonDecode(response.body);
+        final List<dynamic> rawList = body is List
+            ? body
+            : (body['data'] is List ? body['data'] : []);
+
+        final parsed = rawList.whereType<Map<String, dynamic>>().map((e) {
+          final map = Map<String, dynamic>.from(e);
+          final id = int.tryParse((map['id'] ?? map['id_jenis_sampah'] ?? 0).toString()) ?? 0;
+          final nama = (map['nama'] ?? map['nama_jenis'] ?? map['jenis_sampah'] ?? 'Jenis Sampah').toString();
+          final hargaRaw = map['harga_event'] ?? map['harga_per_kg'] ?? map['harga'] ?? 0;
+          final harga = double.tryParse(hargaRaw.toString().replaceAll(',', '.')) ?? 0;
+          return {
+            'id': id,
+            'nama': nama,
+            'harga_per_kg': harga,
+          };
+        }).where((item) => (item['id'] as int) > 0).toList();
+
+        if (parsed.isNotEmpty) return parsed;
+      }
+      return fallbackList;
+    } catch (_) {
+      return fallbackList;
+    }
+  }
+
+  // AJUKAN SETORAN MULTI-ITEM (details[i][id_jenis_sampah] & details[i][berat])
+  static Future<Map<String, dynamic>> ajukanSetoranMulti({
+    required List<Map<String, dynamic>> details, // [{'id_jenis_sampah': int, 'berat': double}]
+    String? catatan,
+    XFile? fotoBukti,
+  }) async {
+    try {
+      final token = await getToken();
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$baseUrl/setoran/ajukan'),
+      );
+
+      request.headers.addAll({
+        'Accept': 'application/json',
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      });
+
+      for (int i = 0; i < details.length; i++) {
+        final idJenis = details[i]['id_jenis_sampah'];
+        final berat = details[i]['berat'];
+        request.fields['details[$i][id_jenis_sampah]'] = idJenis.toString();
+        request.fields['details[$i][berat]'] = berat.toString();
+      }
+
+      if (catatan != null && catatan.trim().isNotEmpty) {
+        request.fields['catatan'] = catatan.trim();
+      }
+
+      if (fotoBukti != null) {
+        final bytes = await fotoBukti.readAsBytes();
+        request.files.add(
+          http.MultipartFile.fromBytes(
+            'foto_bukti',
+            bytes,
+            filename: fotoBukti.name,
+          ),
+        );
+      }
+
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      final data = jsonDecode(response.body);
+
+      return {
+        'success': response.statusCode == 200 || response.statusCode == 201,
+        'message': data['message'] ?? 'Pengajuan setoran berhasil dikirim',
+      };
+    } catch (e) {
+      return {'success': false, 'message': 'Terjadi kesalahan koneksi: $e'};
+    }
+  }
 }

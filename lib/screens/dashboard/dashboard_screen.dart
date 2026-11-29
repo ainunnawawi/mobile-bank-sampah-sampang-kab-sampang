@@ -26,18 +26,45 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   int _currentIndex = 0;
   late Future<NasabahModel?> _profileFuture;
+  late Future<List<dynamic>> _penarikanFuture;
   bool _isSendingVerif = false;
 
   @override
   void initState() {
     super.initState();
-    _refreshData();
+    _initFutures();
+  }
+
+  void _initFutures() {
+    _profileFuture = ApiService.getNasabahProfile();
+    _penarikanFuture = ApiService.getPenarikan();
   }
 
   void _refreshData() {
     setState(() {
-      _profileFuture = ApiService.getNasabahProfile();
+      _initFutures();
     });
+  }
+
+  double _hitungSaldoPending(List<dynamic> listPenarikan) {
+    double total = 0;
+    for (final item in listPenarikan) {
+      if (item is Map) {
+        final status = (item['status'] ?? '').toString().toLowerCase();
+        final isPending = status.contains('menunggu') ||
+            status.contains('pending') ||
+            status.contains('diajukan');
+
+        if (isPending) {
+          final rawNominal = item['nominal'] ?? item['jumlah'] ?? 0;
+          final nilai = rawNominal is num
+              ? rawNominal.toDouble()
+              : double.tryParse(rawNominal.toString()) ?? 0;
+          total += nilai;
+        }
+      }
+    }
+    return total;
   }
 
   Future<void> _kirimLinkVerifikasi() async {
@@ -91,7 +118,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         )
                       : RefreshIndicator(
-                          onRefresh: () async => _refreshData(),
+                          onRefresh: () async {
+                            _refreshData();
+                            await Future.wait([_profileFuture, _penarikanFuture]);
+                          },
                           child: _buildDashboardContent(nasabah),
                         ),
                 ),
@@ -247,6 +277,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final namaNasabah = nasabah?.nama ?? 'Nasabah';
     final double rawSaldo = double.tryParse(nasabah?.saldo ?? '0') ?? 0;
     final saldoFormatted = 'Rp ${CurrencyUtils.formatRibuan(rawSaldo)}';
+
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
@@ -276,94 +307,141 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 20),
 
-          // CARD SALDO SAKU (Dengan Tombol Suara Aksesibilitas)
-          GestureDetector(
-            onTap: () {
-              AppSettings.speak(
-                'Saldo saku Anda saat ini sebesar $saldoFormatted',
-              );
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const SaldoMutasiScreen(),
-                ),
-              );
-            },
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-              decoration: BoxDecoration(
-                color: AppColors.accentYellow,
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.05),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
+          // CARD SALDO SAKU + KETERANGAN SALDO PENDING
+          FutureBuilder<List<dynamic>>(
+            future: _penarikanFuture,
+            builder: (context, penarikanSnap) {
+              final double saldoPending =
+                  _hitungSaldoPending(penarikanSnap.data ?? const []);
+              final String pendingFormatted =
+                  'Rp ${CurrencyUtils.formatRibuan(saldoPending)}';
+
+              return GestureDetector(
+                onTap: () async {
+                  AppSettings.speak(
+                    'Saldo saku Anda saat ini sebesar $saldoFormatted, dengan saldo pending $pendingFormatted',
+                  );
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const SaldoMutasiScreen(),
+                    ),
+                  );
+                  if (mounted) _refreshData();
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 18,
                   ),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  decoration: BoxDecoration(
+                    color: AppColors.accentYellow,
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          const Text(
-                            'Saldo Saku',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textDark,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Text(
+                                  'Saldo Saku',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.textDark,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  onTap: () {
+                                    AppSettings.speakForce(
+                                      'Saldo saku Anda saat ini sebesar $saldoFormatted, saldo pending $pendingFormatted',
+                                    );
+                                  },
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: const Padding(
+                                    padding: EdgeInsets.all(2.0),
+                                    child: Icon(
+                                      Icons.volume_up_rounded,
+                                      size: 18,
+                                      color: AppColors.textDark,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () {
-                              AppSettings.speakForce(
-                                'Saldo saku Anda saat ini sebesar $saldoFormatted',
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(12),
-                            child: const Padding(
-                              padding: EdgeInsets.all(2.0),
-                              child: Icon(
-                                Icons.volume_up_rounded,
-                                size: 18,
+                            const SizedBox(height: 6),
+                            Text(
+                              saldoFormatted,
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
                                 color: AppColors.textDark,
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.72),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.hourglass_top_rounded,
+                                    size: 13,
+                                    color: AppColors.textDark,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    'Saldo Pending: $pendingFormatted',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textDark,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        saldoFormatted,
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textDark,
+                      const SizedBox(width: 12),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: const BoxDecoration(
+                          color: Colors.white24,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.monetization_on_rounded,
+                          size: 32,
+                          color: AppColors.primarySage,
                         ),
                       ),
                     ],
                   ),
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: const BoxDecoration(
-                      color: Colors.white24,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.monetization_on_rounded,
-                      size: 32,
-                      color: AppColors.primarySage,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 24),
 
@@ -375,39 +453,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 icon: Icons.recycling_rounded,
                 label: 'Setor Sampah',
                 bgColor: const Color(0xFFBBE5C8),
-                onTap: () {
-                  Navigator.push(
+                onTap: () async {
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (context) => const AjukanSetoranScreen(),
                     ),
                   );
+                  if (mounted) _refreshData();
                 },
               ),
               _buildMenuIconButton(
                 icon: Icons.payments_rounded,
                 label: 'Tarik Saldo',
                 bgColor: AppColors.accentYellow.withValues(alpha: 0.8),
-                onTap: () {
-                  Navigator.push(
+                onTap: () async {
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (context) => const PenarikanScreen(),
                     ),
                   );
+                  if (mounted) _refreshData();
                 },
               ),
               _buildMenuIconButton(
                 icon: Icons.receipt_long_outlined,
                 label: 'Riwayat',
                 bgColor: AppColors.primarySage,
-                onTap: () {
-                  Navigator.push(
+                onTap: () async {
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (context) => const SaldoMutasiScreen(),
                     ),
                   );
+                  if (mounted) _refreshData();
                 },
               ),
               _buildMenuIconButton(

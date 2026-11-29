@@ -11,6 +11,7 @@ import '../ranking/ranking_screen.dart';
 import 'edit_profile_screen.dart';
 import 'change_password_screen.dart';
 import 'settings_screen.dart';
+import 'about_app_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -87,35 +88,43 @@ class _ProfileScreenState extends State<ProfileScreen> {
         maxHeight: 800,
         imageQuality: 80,
       );
-      if (picked == null) return;
+      if (picked == null || !mounted) return;
 
       final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+
       setState(() {
         _localAvatarBytes = bytes;
         _isUploadingPhoto = true;
       });
 
       final result = await ApiService.uploadFotoProfil(picked);
+      if (!mounted) return;
+
       setState(() => _isUploadingPhoto = false);
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(result['message']),
-            backgroundColor: result['success'] ? Colors.green : Colors.red,
+      final bool isSuccess = result['success'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            (result['message'] ?? (isSuccess ? 'Foto profil diperbarui' : 'Gagal mengunggah foto')).toString(),
           ),
-        );
-        if (result['success']) {
-          _loadProfile();
-        }
+          backgroundColor: isSuccess ? Colors.green : Colors.red,
+        ),
+      );
+
+      if (isSuccess) {
+        _loadProfile();
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isUploadingPhoto = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Gagal mengakses kamera/galeri: $e'), backgroundColor: Colors.red),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal mengakses kamera/galeri: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -208,6 +217,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 radius: 45,
                                 backgroundColor: AppColors.primarySage.withValues(alpha: 0.3),
                                 backgroundImage: avatarImage,
+                                onBackgroundImageError: avatarImage != null
+                                    ? (_, __) {
+                                        if (mounted && _localAvatarBytes != null) {
+                                          setState(() => _localAvatarBytes = null);
+                                        }
+                                      }
+                                    : null,
                                 child: _isUploadingPhoto
                                     ? const CircularProgressIndicator(color: AppColors.textDark)
                                     : (avatarImage == null
@@ -327,11 +343,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         icon: Icons.info_outline_rounded,
                         title: 'Tentang Aplikasi',
                         onTap: () {
-                          showAboutDialog(
-                            context: context,
-                            applicationName: 'SAJUANG (Sampah Jadi Uang)',
-                            applicationVersion: '1.0.0',
-                            applicationLegalese: 'Bank Sampah Digital Kabupaten Sampang',
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const AboutAppScreen(),
+                            ),
                           );
                         },
                       ),

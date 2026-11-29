@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:app_links/app_links.dart';
 import 'services/api_service.dart';
+import 'utils/app_colors.dart';
 import 'utils/app_settings.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/dashboard/dashboard_screen.dart';
@@ -19,6 +21,7 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final _appLinks = AppLinks();
+  StreamSubscription<Uri>? _linkSub;
 
   @override
   void initState() {
@@ -26,8 +29,15 @@ class _MyAppState extends State<MyApp> {
     _initDeepLinks();
   }
 
+  @override
+  void dispose() {
+    _linkSub?.cancel();
+    super.dispose();
+  }
+
   void _initDeepLinks() {
-    _appLinks.uriLinkStream.listen((uri) async {
+    _linkSub = _appLinks.uriLinkStream.listen((uri) async {
+      if (!mounted) return;
       if (uri.scheme == 'sajuang' && uri.host == 'verify-email') {
         final token = uri.queryParameters['token'] ?? '';
         final email = uri.queryParameters['email'] ?? '';
@@ -37,19 +47,24 @@ class _MyAppState extends State<MyApp> {
             email: email,
             token: token,
           );
+          if (!mounted) return;
 
+          final isSuccess = result['success'] == true;
           final context = _navigatorKey.currentContext;
           if (context != null && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(result['message'] ?? 'Verifikasi diproses'),
-                backgroundColor: result['success'] ? Colors.green : Colors.red,
+                content: Text(
+                  (result['message'] ?? 'Verifikasi diproses').toString(),
+                ),
+                backgroundColor: isSuccess ? Colors.green : Colors.red,
               ),
             );
           }
 
-          if (result['success']) {
+          if (isSuccess) {
             final savedToken = await ApiService.getToken();
+            if (!mounted) return;
             _navigatorKey.currentState?.pushAndRemoveUntil(
               MaterialPageRoute(
                 builder: (context) => savedToken != null
@@ -77,14 +92,30 @@ class _MyAppState extends State<MyApp> {
               title: 'SAJUANG',
               debugShowCheckedModeBanner: false,
               themeMode: currentMode,
-              theme: ThemeData.light(),
-              darkTheme: ThemeData.dark(),
+              theme: ThemeData(
+                useMaterial3: true,
+                brightness: Brightness.light,
+                colorScheme: ColorScheme.fromSeed(
+                  seedColor: AppColors.primarySage,
+                  brightness: Brightness.light,
+                ),
+              ),
+              darkTheme: ThemeData(
+                useMaterial3: true,
+                brightness: Brightness.dark,
+                scaffoldBackgroundColor: const Color(0xFF121815),
+                colorScheme: ColorScheme.fromSeed(
+                  seedColor: AppColors.primarySage,
+                  brightness: Brightness.dark,
+                ),
+              ),
               builder: (context, child) {
+                final mediaQuery = MediaQuery.of(context);
                 return MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(textScaler: TextScaler.linear(currentScale)),
-                  child: child!,
+                  data: mediaQuery.copyWith(
+                    textScaler: TextScaler.linear(currentScale),
+                  ),
+                  child: child ?? const SizedBox.shrink(),
                 );
               },
               home: FutureBuilder<bool>(
