@@ -27,6 +27,7 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
 
   bool _isLoading = false;
   bool _isLoadingJenis = true;
+  String? _jenisErrorMessage;
 
   List<Map<String, dynamic>> _jenisSampahList = [];
   final List<_SetoranDraftItem> _items = [_SetoranDraftItem()];
@@ -54,15 +55,41 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
   }
 
   Future<void> _loadJenisSampah() async {
-    final list = await ApiService.getJenisSampah();
-    if (!mounted) return;
     setState(() {
-      _jenisSampahList = list;
-      if (_items.isNotEmpty && _items.first.idJenisSampah == null && list.isNotEmpty) {
-        _items.first.idJenisSampah = list.first['id'] as int;
-      }
-      _isLoadingJenis = false;
+      _isLoadingJenis = true;
+      _jenisErrorMessage = null;
     });
+
+    try {
+      final res = await ApiService.getJenisSampahWithStatus();
+      if (!mounted) return;
+
+      final list = List<Map<String, dynamic>>.from(res['data'] ?? []);
+      final validIds = list.map((e) => e['id'] as int).toSet();
+
+      setState(() {
+        _jenisSampahList = list;
+        _jenisErrorMessage = (res['success'] == true && list.isNotEmpty)
+            ? null
+            : (res['message'] ?? 'Daftar jenis sampah dari server belum termuat.')
+                .toString();
+
+        for (final row in _items) {
+          if (row.idJenisSampah == null || !validIds.contains(row.idJenisSampah)) {
+            row.idJenisSampah = list.isNotEmpty ? list.first['id'] as int : null;
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _jenisErrorMessage = 'Error memuat jenis sampah: $e';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingJenis = false);
+      }
+    }
   }
 
   @override
@@ -106,6 +133,17 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
       }
     }
     return 0;
+  }
+
+  String _satuanJenis(int? idJenis) {
+    if (idJenis == null) return 'kg';
+    for (final j in _jenisSampahList) {
+      if (j['id'] == idJenis) {
+        final s = (j['satuan'] ?? 'kg').toString().trim();
+        return s.isEmpty ? 'kg' : s;
+      }
+    }
+    return 'kg';
   }
 
   double _hitungEstimasiTotalSaldo() {
@@ -219,7 +257,7 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
       if (berat <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Berat sampah baris ke-${i + 1} harus lebih dari 0 Kg!'),
+            content: Text('Berat sampah baris ke-${i + 1} harus lebih dari 0!'),
             backgroundColor: Colors.orange,
           ),
         );
@@ -232,6 +270,9 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
     }
 
     setState(() => _isLoading = true);
+
+    print('DEBUG FOTO SEBELUM KIRIM: ${_selectedFoto?.path}');
+    print('DEBUG FOTO NAME: ${_selectedFoto?.name}');
 
     try {
       final result = await ApiService.ajukanSetoranMulti(
@@ -307,13 +348,38 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Bisa input lebih dari satu jenis sampah. Saldo akan bertambah setelah disetujui petugas.',
+                        'Bisa input lebih dari satu jenis sampah. Harga mengikuti database dan saldo masuk setelah disetujui petugas.',
                         style: TextStyle(fontSize: 12, color: AppColors.textDark, height: 1.35),
                       ),
                     ),
                   ],
                 ),
               ),
+
+              if (!_isLoadingJenis && _jenisSampahList.isEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _jenisErrorMessage ?? 'Daftar jenis sampah dari server belum termuat.',
+                          style: const TextStyle(fontSize: 12, color: AppColors.textDark),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _loadJenisSampah,
+                        child: const Text('Muat Ulang'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 18),
 
@@ -326,7 +392,7 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
                     style: TextStyle(fontWeight: FontWeight.bold, color: AppColors.textDark, fontSize: 14),
                   ),
                   TextButton.icon(
-                    onPressed: _isLoading ? null : _tambahBarisSampah,
+                    onPressed: (_isLoading || _jenisSampahList.isEmpty) ? null : _tambahBarisSampah,
                     icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
                     label: const Text('Tambah Jenis'),
                   ),
@@ -336,6 +402,7 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
 
               ...List.generate(_items.length, (index) {
                 final item = _items[index];
+                final satuan = _satuanJenis(item.idJenisSampah);
                 final subtotal = _parseBerat(item.beratController.text) * _hargaPerKg(item.idJenisSampah);
 
                 return Container(
@@ -367,7 +434,7 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
                       DropdownButtonFormField<int>(
                         value: item.idJenisSampah,
                         isExpanded: true,
-                        hint: Text(_isLoadingJenis ? 'Memuat...' : 'Pilih Jenis Sampah'),
+                        hint: Text(_isLoadingJenis ? 'Memuat jenis sampah...' : 'Pilih Jenis Sampah'),
                         decoration: InputDecoration(
                           filled: true,
                           fillColor: const Color(0xFFF7F9F7),
@@ -379,18 +446,29 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
                         ),
                         items: _jenisSampahList.map((j) {
                           final id = j['id'] as int;
-                          final nama = j['nama'].toString();
+                          final namaJenis = (j['nama_jenis'] ?? '').toString();
+                          final satuanItem = (j['satuan'] ?? 'kg').toString();
                           final harga = (j['harga_per_kg'] as num?)?.toDouble() ?? 0;
+                          final tipeHarga = (j['tipe_harga'] ?? 'normal').toString();
+                          final namaEvent = j['nama_event']?.toString();
+
+                          String suffixLabel = '';
+                          if (tipeHarga.toLowerCase() == 'event') {
+                            suffixLabel = (namaEvent != null && namaEvent.isNotEmpty)
+                                ? ' • $namaEvent'
+                                : ' • EVENT';
+                          }
+
                           return DropdownMenuItem<int>(
                             value: id,
                             child: Text(
-                              '$nama (${_formatRupiah(harga)}/kg)',
+                              '$namaJenis (${_formatRupiah(harga)}/$satuanItem$suffixLabel)',
                               style: const TextStyle(fontSize: 13),
                               overflow: TextOverflow.ellipsis,
                             ),
                           );
                         }).toList(),
-                        onChanged: _isLoading
+                        onChanged: (_isLoading || _jenisSampahList.isEmpty)
                             ? null
                             : (val) => setState(() => item.idJenisSampah = val),
                       ),
@@ -408,9 +486,9 @@ class _AjukanSetoranScreenState extends State<AjukanSetoranScreen> {
                               validator: (val) =>
                                   val == null || val.trim().isEmpty ? 'Wajib isi berat' : null,
                               decoration: InputDecoration(
-                                labelText: 'Berat (Kg)',
+                                labelText: 'Berat ($satuan)',
                                 hintText: 'Contoh: 2.5',
-                                suffixText: 'Kg',
+                                suffixText: satuan,
                                 filled: true,
                                 fillColor: const Color(0xFFF7F9F7),
                                 contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

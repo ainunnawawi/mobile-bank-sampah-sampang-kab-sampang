@@ -601,58 +601,122 @@ class ApiService {
     }
   }
 
-  // GET MASTER JENIS SAMPAH (dengan fallback aman jika endpoint belum tersedia)
-  static Future<List<Map<String, dynamic>>> getJenisSampah() async {
-    const fallbackList = <Map<String, dynamic>>[
-      {'id': 1, 'nama': 'Plastik (Botol/Gelas)', 'harga_per_kg': 2000},
-      {'id': 2, 'nama': 'Kertas / Kardus', 'harga_per_kg': 1500},
-      {'id': 3, 'nama': 'Besi / Logam', 'harga_per_kg': 3500},
-      {'id': 4, 'nama': 'Kaca / Botol Kaca', 'harga_per_kg': 1000},
-      {'id': 5, 'nama': 'Elektronik / Lainnya', 'harga_per_kg': 2500},
-    ];
-
+  // GET MASTER JENIS SAMPAH (Sinkron dengan GET /api/jenis-sampah)
+  static Future<Map<String, dynamic>> getJenisSampahWithStatus() async {
     try {
       final token = await getToken();
-      // Sesuaikan path jika di Laravel pakai /jenis-sampah atau /master/jenis-sampah
-      final response = await http.get(
-        Uri.parse('$baseUrl/jenis-sampah'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/jenis-sampah'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      dynamic body;
+      try {
+        body = jsonDecode(response.body);
+      } catch (_) {
+        body = null;
+      }
 
       if (response.statusCode == 200) {
-        final body = jsonDecode(response.body);
-        final List<dynamic> rawList = body is List
-            ? body
-            : (body['data'] is List ? body['data'] : []);
-
-        final parsed = rawList.whereType<Map<String, dynamic>>().map((e) {
-          final map = Map<String, dynamic>.from(e);
-          final id = int.tryParse((map['id'] ?? map['id_jenis_sampah'] ?? 0).toString()) ?? 0;
-          final nama = (map['nama'] ?? map['nama_jenis'] ?? map['jenis_sampah'] ?? 'Jenis Sampah').toString();
-          final hargaRaw = map['harga_event'] ?? map['harga_per_kg'] ?? map['harga'] ?? 0;
-          final harga = double.tryParse(hargaRaw.toString().replaceAll(',', '.')) ?? 0;
+        if (body is Map<String, dynamic> && body['success'] == false) {
           return {
-            'id': id,
-            'nama': nama,
-            'harga_per_kg': harga,
+            'success': false,
+            'data': [],
+            'message':
+                (body['message'] ?? 'Gagal mengambil jenis sampah').toString(),
           };
-        }).where((item) => (item['id'] as int) > 0).toList();
+        }
 
-        if (parsed.isNotEmpty) return parsed;
+        List<dynamic> rawList = [];
+        if (body is List) {
+          rawList = body;
+        } else if (body is Map<String, dynamic>) {
+          if (body['data'] is List) {
+            rawList = body['data'];
+          } else if (body['data'] is Map && body['data']['data'] is List) {
+            rawList = body['data']['data'];
+          } else if (body['jenis_sampah'] is List) {
+            rawList = body['jenis_sampah'];
+          }
+        }
+
+        final parsed = rawList
+            .whereType()
+            .map((e) {
+              final map = Map<String, dynamic>.from(e);
+              final id = int.tryParse(
+                    (map['id'] ?? map['id_jenis_sampah'] ?? 0).toString(),
+                  ) ??
+                  0;
+              final namaJenis = (map['nama_jenis'] ??
+                      map['nama'] ??
+                      map['jenis_sampah'] ??
+                      'Jenis Sampah')
+                  .toString();
+              final satuan = (map['satuan'] ?? 'kg').toString();
+              final hargaRaw = map['harga_per_kg'] ??
+                  map['harga_event'] ??
+                  map['harga'] ??
+                  0;
+              final hargaPerKg =
+                  double.tryParse(hargaRaw.toString().replaceAll(',', '.')) ?? 0;
+              final tipeHarga = (map['tipe_harga'] ?? 'normal').toString();
+
+              final namaEventRaw = map['nama_event'];
+              final namaEvent = (namaEventRaw == null ||
+                      namaEventRaw.toString().trim().isEmpty ||
+                      namaEventRaw.toString().toLowerCase() == 'null')
+                  ? null
+                  : namaEventRaw.toString().trim();
+
+              return {
+                'id': id,
+                'nama_jenis': namaJenis,
+                'satuan': satuan,
+                'harga_per_kg': hargaPerKg,
+                'tipe_harga': tipeHarga,
+                'nama_event': namaEvent,
+              };
+            })
+            .where((item) => (item['id'] as int) > 0)
+            .toList();
+
+        return {
+          'success': true,
+          'data': parsed,
+          'message': parsed.isEmpty
+              ? 'Data jenis sampah di server masih kosong.'
+              : 'OK',
+        };
       }
-      return fallbackList;
-    } catch (_) {
-      return fallbackList;
+
+      final serverMsg = (body is Map && body['message'] != null)
+          ? body['message'].toString()
+          : 'HTTP ${response.statusCode}';
+      return {
+        'success': false,
+        'data': [],
+        'message': 'Gagal memuat jenis sampah ($serverMsg)',
+      };
+    } catch (e) {
+      return {
+        'success': false,
+        'data': [],
+        'message': 'Kesalahan koneksi/timeout: $e',
+      };
     }
   }
 
   // AJUKAN SETORAN MULTI-ITEM (details[i][id_jenis_sampah] & details[i][berat])
   static Future<Map<String, dynamic>> ajukanSetoranMulti({
-    required List<Map<String, dynamic>> details, // [{'id_jenis_sampah': int, 'berat': double}]
+    required List<Map<String, dynamic>> details,
     String? catatan,
     XFile? fotoBukti,
   }) async {
@@ -679,6 +743,9 @@ class ApiService {
         request.fields['catatan'] = catatan.trim();
       }
 
+      print('DEBUG fotoBukti: ${fotoBukti?.path}');
+      print('DEBUG fotoBukti null: ${fotoBukti == null}');
+
       if (fotoBukti != null) {
         final bytes = await fotoBukti.readAsBytes();
         request.files.add(
@@ -688,6 +755,10 @@ class ApiService {
             filename: fotoBukti.name,
           ),
         );
+        print('DEBUG JUMLAH FILE: ${request.files.length}');
+        print('DEBUG FIELD FILE: ${request.files.first.field}');
+        print('DEBUG NAMA FILE: ${request.files.first.filename}');
+        print('DEBUG UKURAN FILE: ${request.files.first.length}');
       }
 
       final streamedResponse = await request.send();

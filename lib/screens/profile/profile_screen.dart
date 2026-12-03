@@ -25,6 +25,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final ImagePicker _picker = ImagePicker();
   Uint8List? _localAvatarBytes;
   bool _isUploadingPhoto = false;
+  int _avatarVersion = 0;
+  String? _photoLoadNotice;
 
   @override
   void initState() {
@@ -32,8 +34,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _loadProfile();
   }
 
-  void _loadProfile() {
+  void _loadProfile({bool clearLocalBytes = true}) {
     setState(() {
+      if (clearLocalBytes) {
+        _localAvatarBytes = null;
+      }
+      _photoLoadNotice = null;
       _profileFuture = ApiService.getNasabahProfile();
     });
   }
@@ -96,6 +102,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       setState(() {
         _localAvatarBytes = bytes;
         _isUploadingPhoto = true;
+        _photoLoadNotice = null;
       });
 
       final result = await ApiService.uploadFotoProfil(picked);
@@ -114,11 +121,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
 
       if (isSuccess) {
-        _loadProfile();
+        setState(() {
+          _avatarVersion = DateTime.now().millisecondsSinceEpoch;
+        });
+        _loadProfile(clearLocalBytes: false);
+      } else {
+        setState(() => _localAvatarBytes = null);
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _isUploadingPhoto = false);
+      setState(() {
+        _isUploadingPhoto = false;
+        _localAvatarBytes = null;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Gagal mengakses kamera/galeri: $e'),
@@ -135,7 +150,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: FutureBuilder<NasabahModel?>(
         future: _profileFuture,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting && _localAvatarBytes == null) {
             return const Center(
               child: CircularProgressIndicator(color: AppColors.primarySage),
             );
@@ -152,7 +167,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
           if (_localAvatarBytes != null) {
             avatarImage = MemoryImage(_localAvatarBytes!);
           } else if (fotoUrl != null && fotoUrl.isNotEmpty) {
-            avatarImage = NetworkImage(fotoUrl);
+            final separator = fotoUrl.contains('?') ? '&' : '?';
+            final cacheBustedUrl = _avatarVersion > 0
+                ? '$fotoUrl${separator}v=$_avatarVersion'
+                : fotoUrl;
+            avatarImage = NetworkImage(cacheBustedUrl);
           }
 
           return SingleChildScrollView(
@@ -219,9 +238,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 backgroundImage: avatarImage,
                                 onBackgroundImageError: avatarImage != null
                                     ? (_, __) {
-                                        if (mounted && _localAvatarBytes != null) {
-                                          setState(() => _localAvatarBytes = null);
-                                        }
+                                        if (!mounted) return;
+                                        setState(() {
+                                          if (_localAvatarBytes != null) {
+                                            _localAvatarBytes = null;
+                                          }
+                                          _photoLoadNotice = fotoUrl != null && fotoUrl.isNotEmpty
+                                              ? 'Foto server gagal dimuat: $fotoUrl'
+                                              : 'URL foto profil kosong dari server';
+                                        });
                                       }
                                     : null,
                                 child: _isUploadingPhoto
@@ -284,8 +309,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ],
+                if (_photoLoadNotice != null) ...[
+                  const SizedBox(height: 6),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      _photoLoadNotice!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 11, color: Colors.redAccent),
+                    ),
+                  ),
+                ],
 
-                const SizedBox(height: 32),
+                const SizedBox(height: 26),
 
                 // 3. DAFTAR MENU PROFILE
                 Padding(

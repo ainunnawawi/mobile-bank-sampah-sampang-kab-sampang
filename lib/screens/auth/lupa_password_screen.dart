@@ -18,10 +18,12 @@ class LupaPasswordScreen extends StatefulWidget {
 
 class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
   final _emailController = TextEditingController();
+  final _tokenController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
   bool _isEmailSubmitted = false;
+  bool _showResetForm = false;
   bool _isLoading = false;
   bool _isPasswordVisible = false;
   bool _isConfirmVisible = false;
@@ -29,27 +31,57 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
   @override
   void initState() {
     super.initState();
-    // Jika masuk lewat Deep Link reset password (sajuang://reset-password)
-    if (widget.deepLinkToken != null && widget.deepLinkEmail != null) {
-      _emailController.text = widget.deepLinkEmail!;
-      _isEmailSubmitted = true; // langsung tampilkan form password baru
+    if (widget.deepLinkEmail != null && widget.deepLinkEmail!.trim().isNotEmpty) {
+      _emailController.text = widget.deepLinkEmail!.trim();
+    }
+    if (widget.deepLinkToken != null && widget.deepLinkToken!.trim().isNotEmpty) {
+      _tokenController.text = _extractToken(widget.deepLinkToken!);
+      _isEmailSubmitted = true;
+      _showResetForm = true;
     }
   }
 
   @override
   void dispose() {
     _emailController.dispose();
+    _tokenController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
   }
 
-  // 1. Kirim Email Minta Reset Password
+  String _extractToken(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.queryParameters.containsKey('token')) {
+      final qToken = uri.queryParameters['token']?.trim() ?? '';
+      if (qToken.isNotEmpty) {
+        if (_emailController.text.trim().isEmpty &&
+            uri.queryParameters['email'] != null) {
+          _emailController.text = uri.queryParameters['email']!.trim();
+        }
+        return qToken;
+      }
+    }
+
+    final match = RegExp(r'[?&]token=([^&]+)').firstMatch(trimmed);
+    if (match != null && match.groupCount >= 1) {
+      return Uri.decodeComponent(match.group(1)!).trim();
+    }
+
+    return trimmed;
+  }
+
   Future<void> _kirimEmailReset() async {
     final email = _emailController.text.trim();
     if (email.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Masukkan email Anda!'), backgroundColor: Colors.orange),
+        const SnackBar(
+          content: Text('Masukkan email Anda!'),
+          backgroundColor: Colors.orange,
+        ),
       );
       return;
     }
@@ -58,37 +90,67 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
 
     final result = await ApiService.kirimResetPasswordEmail(email: email);
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result['message']),
-          backgroundColor: result['success'] ? Colors.green : Colors.red,
-        ),
-      );
+    final bool isSuccess = result['success'] == true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text((result['message'] ?? '').toString()),
+        backgroundColor: isSuccess ? Colors.green : Colors.red,
+      ),
+    );
 
-      if (result['success']) {
-        setState(() => _isEmailSubmitted = true);
-      }
+    if (isSuccess) {
+      setState(() {
+        _isEmailSubmitted = true;
+        _showResetForm = false;
+      });
     }
   }
 
-  // 2. Simpan Password Baru
   Future<void> _resetPasswordBaru() async {
+    final email = _emailController.text.trim();
+    final token = _extractToken(_tokenController.text);
     final password = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Masukkan email terdaftar Anda!'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
+    if (token.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Masukkan token atau link reset dari email!'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     if (password.isEmpty || confirm.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lengkapi password baru!'), backgroundColor: Colors.orange),
+        const SnackBar(
+          content: Text('Lengkapi password baru!'),
+          backgroundColor: Colors.orange,
+        ),
       );
       return;
     }
 
     if (password != confirm) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Konfirmasi password tidak cocok!'), backgroundColor: Colors.red),
+        const SnackBar(
+          content: Text('Konfirmasi password tidak cocok!'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
@@ -96,30 +158,39 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
     setState(() => _isLoading = true);
 
     final result = await ApiService.submitPasswordBaru(
-      email: _emailController.text.trim(),
-      token: widget.deepLinkToken ?? '',
+      email: email,
+      token: token,
       password: password,
       passwordConfirmation: confirm,
     );
 
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result['message']),
-          backgroundColor: result['success'] ? Colors.green : Colors.red,
-        ),
-      );
+    final bool isSuccess = result['success'] == true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text((result['message'] ?? '').toString()),
+        backgroundColor: isSuccess ? Colors.green : Colors.red,
+      ),
+    );
 
-      if (result['success']) {
-        Navigator.pop(context); // Kembali ke halaman Login
-      }
+    if (isSuccess) {
+      Navigator.pop(context);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    Widget currentBody;
+    if (_showResetForm) {
+      currentBody = _buildFormPasswordBaru();
+    } else if (_isEmailSubmitted) {
+      currentBody = _buildTampilanCekEmail();
+    } else {
+      currentBody = _buildFormMintaEmail();
+    }
+
     return Scaffold(
       backgroundColor: AppColors.backgroundPage,
       appBar: AppBar(
@@ -140,19 +211,13 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 10),
-            // Jika token deep link ada, tampilkan Form Buat Password Baru
-            widget.deepLinkToken != null || (_isEmailSubmitted && widget.deepLinkToken != null)
-                ? _buildFormPasswordBaru()
-                : _isEmailSubmitted
-                    ? _buildTampilanCekEmail()
-                    : _buildFormMintaEmail(),
+            currentBody,
           ],
         ),
       ),
     );
   }
 
-  // Form Step 1: Input Email
   Widget _buildFormMintaEmail() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,12 +231,11 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
         ),
         const SizedBox(height: 8),
         const Text(
-          'Masukkan email terdaftar Anda. Kami akan mengirimkan link untuk me-reset password akun Anda.',
+          'Masukkan email terdaftar Anda. Kami akan mengirimkan link/token untuk me-reset password akun Anda.',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.black54, fontSize: 13),
         ),
         const SizedBox(height: 32),
-
         const Text('Email Terdaftar', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textDark)),
         const SizedBox(height: 6),
         TextField(
@@ -180,12 +244,11 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           decoration: InputDecoration(
             hintText: 'contoh@gmail.com',
             filled: true,
-            fillColor: AppColors.primarySage.withOpacity(0.15),
+            fillColor: AppColors.primarySage.withValues(alpha: 0.15),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
           ),
         ),
-
         const SizedBox(height: 32),
         ElevatedButton(
           onPressed: _isLoading ? null : _kirimEmailReset,
@@ -195,14 +258,27 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
           ),
           child: _isLoading
-              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-              : const Text('Kirim Link Reset', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                )
+              : const Text(
+                  'Kirim Link Reset',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
+        ),
+        const SizedBox(height: 12),
+        TextButton(
+          onPressed: _isLoading
+              ? null
+              : () => setState(() => _showResetForm = true),
+          child: const Text('Sudah punya token / link reset? Masukkan di sini'),
         ),
       ],
     );
   }
 
-  // Pesan Instruksi Setelah Email Dikirim
   Widget _buildTampilanCekEmail() {
     return Column(
       children: [
@@ -215,26 +291,41 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Link reset password telah dikirim ke:\n${_emailController.text}',
+          'Link/token reset password telah dikirim ke:\n${_emailController.text}',
           textAlign: TextAlign.center,
           style: const TextStyle(color: AppColors.textDark, fontSize: 14),
         ),
         const SizedBox(height: 12),
         const Text(
-          'Buka email tersebut di HP ini dan klik link yang tersedia untuk membuat password baru.',
+          'Buka link dari email atau tempelkan token/link reset untuk membuat password baru.',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.black45, fontSize: 13),
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 28),
+        ElevatedButton(
+          onPressed: () => setState(() => _showResetForm = true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primarySage,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          child: const Text(
+            'Input Token & Password Baru',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ),
+        ),
+        const SizedBox(height: 12),
         OutlinedButton(
-          onPressed: () => setState(() => _isEmailSubmitted = false),
+          onPressed: () => setState(() {
+            _isEmailSubmitted = false;
+            _showResetForm = false;
+          }),
           child: const Text('Ubah Email'),
         ),
       ],
     );
   }
 
-  // Form Step 2: Input Password Baru (dari Link)
   Widget _buildFormPasswordBaru() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -245,11 +336,37 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
         ),
         const SizedBox(height: 4),
         const Text(
-          'Ketik password baru untuk akun Anda',
+          'Masukkan token/link dari email dan password baru Anda',
           style: TextStyle(color: Colors.black54, fontSize: 13),
         ),
-        const SizedBox(height: 24),
-
+        const SizedBox(height: 20),
+        const Text('Email Terdaftar', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textDark)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _emailController,
+          keyboardType: TextInputType.emailAddress,
+          decoration: InputDecoration(
+            hintText: 'contoh@gmail.com',
+            filled: true,
+            fillColor: AppColors.primarySage.withValues(alpha: 0.15),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('Token atau Link Reset', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textDark)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _tokenController,
+          decoration: InputDecoration(
+            hintText: 'Tempel token atau link dari email',
+            filled: true,
+            fillColor: AppColors.primarySage.withValues(alpha: 0.15),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+          ),
+        ),
+        const SizedBox(height: 16),
         const Text('Password Baru', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textDark)),
         const SizedBox(height: 6),
         TextField(
@@ -258,7 +375,7 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           decoration: InputDecoration(
             hintText: 'Minimal 8 karakter',
             filled: true,
-            fillColor: AppColors.primarySage.withOpacity(0.15),
+            fillColor: AppColors.primarySage.withValues(alpha: 0.15),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             suffixIcon: IconButton(
@@ -268,7 +385,6 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           ),
         ),
         const SizedBox(height: 16),
-
         const Text('Konfirmasi Password Baru', style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.textDark)),
         const SizedBox(height: 6),
         TextField(
@@ -277,7 +393,7 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           decoration: InputDecoration(
             hintText: 'Ulangi password baru',
             filled: true,
-            fillColor: AppColors.primarySage.withOpacity(0.15),
+            fillColor: AppColors.primarySage.withValues(alpha: 0.15),
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
             suffixIcon: IconButton(
@@ -287,7 +403,6 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
           ),
         ),
         const SizedBox(height: 32),
-
         ElevatedButton(
           onPressed: _isLoading ? null : _resetPasswordBaru,
           style: ElevatedButton.styleFrom(
@@ -296,8 +411,15 @@ class _LupaPasswordScreenState extends State<LupaPasswordScreen> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
           ),
           child: _isLoading
-              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-              : const Text('Simpan Password Baru', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                )
+              : const Text(
+                  'Simpan Password Baru',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                ),
         ),
       ],
     );

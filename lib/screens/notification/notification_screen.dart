@@ -143,7 +143,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
         decoration: BoxDecoration(
           color: isSelected
               ? const Color(0xFF2E7D32)
-              : const Color(0xFF4CAF50).withOpacity(0.7),
+              : const Color(0xFF4CAF50).withValues(alpha: 0.7),
           borderRadius: BorderRadius.circular(20),
         ),
         child: Text(
@@ -162,6 +162,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
     final judul = (item['judul'] ?? 'Notifikasi').toString();
     final kode = (item['kode'] ?? '-').toString();
     final waktu = (item['waktu'] ?? '').toString();
+    final kategori = (item['kategori'] ?? '').toString();
     final tipeIcon = (item['tipe_icon'] ?? '').toString();
 
     return Container(
@@ -173,7 +174,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
       ),
       child: Row(
         children: [
-          _buildNotificationIcon(tipeIcon),
+          _buildNotificationIcon(
+            tipeIcon,
+            judul: judul,
+            kategori: kategori,
+          ),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -213,19 +218,52 @@ class _NotificationScreenState extends State<NotificationScreen> {
     );
   }
 
-  Widget _buildNotificationIcon(String tipe) {
-    switch (tipe) {
-      case 'setoran_sukses':
-        return Container(
-          width: 38,
-          height: 38,
-          decoration: const BoxDecoration(
-            color: Color(0xFF8BC34A),
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.check, color: Colors.white, size: 24),
-        );
+  Widget _buildNotificationIcon(
+    String tipe, {
+    String judul = '',
+    String kategori = '',
+  }) {
+    final normalizedTipe = tipe.trim().toLowerCase();
+    final normalizedJudul = judul.toLowerCase();
+    final normalizedKategori = kategori.toLowerCase();
 
+    final bool isPositiveTitle = normalizedJudul.contains('diterima') ||
+        normalizedJudul.contains('disetujui') ||
+        normalizedJudul.contains('berhasil') ||
+        normalizedJudul.contains('sukses');
+
+    final bool isNegativeTitle = normalizedJudul.contains('ditolak') ||
+        normalizedJudul.contains('gagal') ||
+        normalizedJudul.contains('batal');
+
+    if (isPositiveTitle && !isNegativeTitle) {
+      return Container(
+        width: 38,
+        height: 38,
+        decoration: const BoxDecoration(
+          color: Color(0xFF8BC34A),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.check, color: Colors.white, size: 24),
+      );
+    }
+
+    if (normalizedTipe == 'setoran_sukses' ||
+        normalizedTipe == 'setoran_diterima' ||
+        normalizedTipe == 'setoran_disetujui' ||
+        normalizedTipe == 'pengajuan_setoran_diterima') {
+      return Container(
+        width: 38,
+        height: 38,
+        decoration: const BoxDecoration(
+          color: Color(0xFF8BC34A),
+          shape: BoxShape.circle,
+        ),
+        child: const Icon(Icons.check, color: Colors.white, size: 24),
+      );
+    }
+
+    switch (normalizedTipe) {
       case 'penarikan_diajukan':
         return Container(
           width: 38,
@@ -259,8 +297,18 @@ class _NotificationScreenState extends State<NotificationScreen> {
           child: const Icon(Icons.card_giftcard_rounded, color: Colors.red, size: 22),
         );
 
-      case 'penarikan_ditolak':
       default:
+        if (normalizedKategori.contains('event')) {
+          return Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: Colors.red.shade50,
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.card_giftcard_rounded, color: Colors.red, size: 22),
+          );
+        }
         return Container(
           width: 38,
           height: 38,

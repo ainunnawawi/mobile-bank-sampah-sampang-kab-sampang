@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import '../../utils/app_colors.dart';
 import '../../services/api_service.dart';
@@ -80,6 +79,22 @@ class _SetoranScreenState extends State<SetoranScreen> {
         ),
       ),
     );
+  }
+
+  String _ringkasanItemSetoran(SetoranModel item) {
+    if (item.details.isNotEmpty) {
+      final names = item.details.map((d) => d.namaJenis).toList();
+      final totalBerat = item.details.fold<double>(0, (sum, d) => sum + d.berat);
+      final beratStr = totalBerat == totalBerat.roundToDouble()
+          ? totalBerat.toInt().toString()
+          : totalBerat.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+      return '${names.join(', ')} • $beratStr kg (${item.details.length} jenis)';
+    }
+
+    if (item.keterangan != null && item.keterangan!.trim().isNotEmpty) {
+      return '${item.keterangan!.trim()} • ${item.berat} kg';
+    }
+    return 'Setoran Sampah • ${item.berat} kg';
   }
 
   @override
@@ -198,9 +213,7 @@ class _SetoranScreenState extends State<SetoranScreen> {
                         }
 
                         final item = listSetoran[index];
-                        final infoSampah = (item.keterangan != null && item.keterangan!.trim().isNotEmpty)
-                            ? '${item.keterangan!.trim()} • ${item.berat} kg'
-                            : 'Setoran Sampah • ${item.berat} kg';
+                        final infoSampah = _ringkasanItemSetoran(item);
 
                         return GestureDetector(
                           onTap: () async {
